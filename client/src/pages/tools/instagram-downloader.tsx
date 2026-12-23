@@ -119,7 +119,7 @@ export default function InstagramDownloader() {
             // Extract from various formats
             const content = pData.contents || JSON.stringify(pData);
             const imgMatches = content.match(/https:\/\/[^"'\s\\>]*cdninstagram\.com[^"'\s\\>]*(_[nb]\.jpg|1080x1080)/g) || [];
-            fImages = [...new Set(imgMatches.map((u: string) => u.replace(/\\u0026/g, "&").replace(/&amp;/g, "&")))];
+            fImages = [...new Set<string>(imgMatches.map((u: string) => u.replace(/\\u0026/g, "&").replace(/&amp;/g, "&")))];
 
             if (fImages.length > 0) {
               data = { images: fImages.slice(0, 20) };
