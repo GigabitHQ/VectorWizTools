@@ -11,7 +11,8 @@ import {
 import { sendQuoteRequestNotification, sendTestEmail } from "./emailService";
 import { generateAIImage, analyzeImage, translateImage } from "./aiImageService";
 import { comparePassword, generateToken, hashPassword, verifyToken } from "./authUtils";
-import { protect } from "./authMiddleware";
+import { protect, restrictTo } from "./authMiddleware";
+import { stripProtectedFields } from "./security";
 import { toolController } from "./toolController";
 import { pdfToolsController, upload } from "./pdfToolsController";
 import { cloudConvertController } from "./cloudConvertController";
@@ -50,16 +51,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     socket.join("admins");
   });
 
+  // Lightweight liveness endpoint for Docker/Dokploy health checks (no DB access, no auth).
+  app.get("/api/health", (_req, res) => {
+    res.status(200).json({ status: "ok", uptime: Math.round(process.uptime()) });
+  });
+
   // Mount extracted controllers
   registerAuthRoutes(app);
   registerQuoteRoutes(app, io);
   registerAiRoutes(app);
 
-  app.get("/api/instagram-images", getInstagramImages);
-  app.get("/api/instagram-image-proxy", proxyInstagramImage);
+  // Each lookup can spawn several outbound requests/curl processes, so limit per IP.
+  const instagramLookupLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 60,
+    message: { error: "Too many Instagram lookups. Please try again later." }
+  });
+  const instagramProxyLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 600,
+    message: { error: "Too many image downloads. Please try again later." }
+  });
+  app.get("/api/instagram-images", instagramLookupLimiter, getInstagramImages);
+  app.get("/api/instagram-image-proxy", instagramProxyLimiter, proxyInstagramImage);
 
   // --- Email Settings Routes ---
-  app.get("/api/email-settings", protect, async (_req, res) => {
+  app.get("/api/email-settings", protect, restrictTo("admin"), async (_req, res) => {
     try {
       const settings = await storage.getEmailSettings();
       res.json(settings || {});
@@ -69,7 +86,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/email-logs", protect, async (_req, res) => {
+  app.get("/api/email-logs", protect, restrictTo("admin"), async (_req, res) => {
     try {
       const logs = await storage.getEmailLogs();
       res.json(logs);
@@ -79,7 +96,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/email-settings", protect, async (req, res) => {
+  app.post("/api/email-settings", protect, restrictTo("admin"), async (req, res) => {
     try {
       const data = insertEmailSettingsSchema.parse(req.body);
       const settings = await storage.updateEmailSettings(data);
@@ -93,7 +110,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post("/api/email-settings/test", protect, async (req, res) => {
+  app.post("/api/email-settings/test", protect, restrictTo("admin"), async (req, res) => {
     try {
       const { testEmail, settings: tempSettingsRaw } = req.body;
       if (!testEmail) {
@@ -108,6 +125,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     } catch (error: any) {
       console.error("Test email failed:", error?.message || String(error));
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid email settings data", details: error.errors });
+      }
       res.status(500).json({ error: error?.message || "Failed to send test email" });
     }
   });
@@ -240,7 +260,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "No image file provided." });
       }
 
-      const targetLanguage = req.body.targetLanguage || "English";
+      const targetLanguage = String(req.body.targetLanguage || "English").slice(0, 50);
 
       console.log(`[Translate] Processing: ${req.file.originalname} -> ${targetLanguage}`);
 
@@ -268,7 +288,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/tools/:id/seo", protect, async (req, res) => {
     try {
       const toolId = req.params.id;
-      const data = req.body;
+      const data = stripProtectedFields(req.body);
       const result = await storage.updateToolSeo(toolId, data);
       res.json(result);
     } catch (error) {
@@ -279,7 +299,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/tools/:id/contents", protect, async (req, res) => {
     try {
       const toolId = req.params.id;
-      const data = req.body;
+      const data = stripProtectedFields(req.body);
       const result = await storage.updateToolContents(toolId, data);
       res.json(result);
     } catch (error) {
@@ -298,7 +318,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/tools/:id/faqs", protect, async (req, res) => {
     try {
-      const data = { ...req.body, toolId: req.params.id };
+      const data = { ...stripProtectedFields(req.body), toolId: req.params.id };
       const result = await storage.createToolFaq(data);
       res.status(201).json(result);
     } catch (error) {
@@ -308,7 +328,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/faqs/:id", protect, async (req, res) => {
     try {
-      const result = await storage.updateToolFaq(req.params.id, req.body);
+      const result = await storage.updateToolFaq(req.params.id, stripProtectedFields(req.body));
       res.json(result);
     } catch (error) {
       res.status(500).json({ error: "Failed to update FAQ" });
@@ -336,7 +356,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/tools/:id/internal-links", protect, async (req, res) => {
     try {
-      const data = { ...req.body, toolId: req.params.id };
+      const data = { ...stripProtectedFields(req.body), toolId: req.params.id };
       const result = await storage.createToolInternalLink(data);
       res.status(201).json(result);
     } catch (error) {
@@ -365,7 +385,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/redirects", protect, async (req, res) => {
     try {
-      const result = await storage.createRedirect(req.body);
+      const result = await storage.createRedirect(stripProtectedFields(req.body));
       res.status(201).json(result);
     } catch (error) {
       res.status(500).json({ error: "Failed to create redirect" });
@@ -374,7 +394,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/redirects/:id", protect, async (req, res) => {
     try {
-      const result = await storage.updateRedirect(req.params.id, req.body);
+      const result = await storage.updateRedirect(req.params.id, stripProtectedFields(req.body));
       res.json(result);
     } catch (error) {
       res.status(500).json({ error: "Failed to update redirect" });
@@ -402,7 +422,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.patch("/api/seo-settings", protect, async (req, res) => {
     try {
-      const result = await storage.updateSeoSettings(req.body);
+      const result = await storage.updateSeoSettings(stripProtectedFields(req.body));
       res.json(result);
     } catch (error) {
       res.status(500).json({ error: "Failed to update SEO settings" });
@@ -412,7 +432,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Global Multer error handler
   app.use((err: any, req: any, res: any, next: any) => {
     if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
-      return res.status(413).json({ error: "File too large. Maximum size is 10MB for images, 50MB for documents." });
+      return res.status(413).json({ error: "File too large. Maximum size is 10MB for images, 20MB for quote attachments, 50MB for documents." });
+    }
+    if (err instanceof multer.MulterError) {
+      return res.status(400).json({ error: `Upload rejected: ${err.code}` });
     }
     if (err.message?.includes("Unsupported file type")) {
       return res.status(415).json({ error: err.message });
