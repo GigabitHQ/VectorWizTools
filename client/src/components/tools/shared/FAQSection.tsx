@@ -1,6 +1,7 @@
 import { Accordion, Title, Container, Paper } from "@mantine/core";
 import { HelpCircle } from "lucide-react";
 import { motion } from "framer-motion";
+import DOMPurify from "dompurify";
 
 interface FAQItem {
     question: string;
@@ -43,7 +44,7 @@ export default function FAQSection({ faqs }: FAQSectionProps) {
                                     <span className="font-semibold text-gray-800">{faq.question}</span>
                                 </Accordion.Control>
                                 <Accordion.Panel className="text-gray-600 leading-relaxed pb-6 prose prose-slate max-w-none">
-                                    <div dangerouslySetInnerHTML={{ __html: faq.answer }} />
+                                    <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(faq.answer || "") }} />
                                 </Accordion.Panel>
                             </Accordion.Item>
                         ))}
