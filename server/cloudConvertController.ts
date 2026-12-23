@@ -7,6 +7,7 @@ import { promisify } from "util";
 import { createRequire } from "module";
 import sharp from "sharp";
 import libre from "libreoffice-convert";
+import { contentDisposition } from "./security";
 
 const convertAsync = promisify(libre.convert);
 
@@ -109,7 +110,7 @@ export class CloudConvertController {
         res.setHeader("Content-Type", getMimeType(outputFormat));
         res.setHeader(
             "Content-Disposition",
-            `attachment; filename=${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`
+            contentDisposition(`${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`)
         );
         downloadResponse.data.pipe(res);
         return true;
@@ -130,7 +131,7 @@ export class CloudConvertController {
         res.setHeader("Content-Type", getMimeType(outputFormat));
         res.setHeader(
             "Content-Disposition",
-            `attachment; filename=${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`
+            contentDisposition(`${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`)
         );
         res.send(resultBuffer);
     }
@@ -293,7 +294,7 @@ export class CloudConvertController {
 
 
             res.setHeader("Content-Type", "application/vnd.ms-visio.drawing");
-            res.setHeader("Content-Disposition", `attachment; filename="${fileInfo.filename}"`);
+            res.setHeader("Content-Disposition", contentDisposition(fileInfo.filename));
             res.send(buffer);
 
             console.log("Conversion successful!");
@@ -459,7 +460,7 @@ export class CloudConvertController {
 
         // Step 5: Send file to client
         res.setHeader("Content-Type", "application/vnd.ms-visio.drawing");
-        res.setHeader("Content-Disposition", `attachment; filename="${outputFilename}"`);
+        res.setHeader("Content-Disposition", contentDisposition(outputFilename));
         res.setHeader("Content-Length", fileBufferOut.length);
         res.send(fileBufferOut);
 
@@ -538,7 +539,7 @@ export class CloudConvertController {
                 }
                 const resultBuffer = await sharpInstance.toBuffer();
                 res.setHeader("Content-Type", getMimeType(outputFormat));
-                res.setHeader("Content-Disposition", `attachment; filename=${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`);
+                res.setHeader("Content-Disposition", contentDisposition(`${originalName.replace(/\.[^/.]+$/, '')}.${outputFormat}`));
                 res.send(resultBuffer);
             }
         } catch (error: any) {

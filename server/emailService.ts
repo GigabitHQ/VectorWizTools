@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import axios from 'axios';
 import { storage } from "./storage";
+import { escapeHtml } from "./security";
 
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
@@ -48,10 +49,21 @@ export async function sendQuoteRequestNotification(quoteData: {
 
     const appUrl = process.env.APP_URL || '';
 
+    // HTML-escaped copy of the user-submitted fields for use inside the email templates
+    // (prevents HTML/link injection into admin and customer emails).
+    const safe = {
+      firstName: escapeHtml(quoteData.firstName),
+      lastName: escapeHtml(quoteData.lastName),
+      email: escapeHtml(quoteData.email),
+      projectDetails: escapeHtml(quoteData.projectDetails),
+      numberOfFiles: escapeHtml(quoteData.numberOfFiles),
+      turnaroundTime: escapeHtml(quoteData.turnaroundTime),
+    };
+
     // PREMIUM HTML TABLE FOR ADMIN
     const fileLinksHtml = quoteData.fileUrls && quoteData.fileUrls.length > 0
       ? quoteData.fileUrls.map((url, i) =>
-        `<a href="${appUrl}${url}" style="display:inline-block; padding: 12px 24px; background-color: #0B9F47; color: white; text-decoration: none; border-radius: 8px; margin-right: 10px; margin-bottom: 10px; font-weight: bold; font-family: sans-serif; font-size: 14px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">Download File ${i + 1}</a>`
+        `<a href="${escapeHtml(appUrl + url)}" style="display:inline-block; padding: 12px 24px; background-color: #0B9F47; color: white; text-decoration: none; border-radius: 8px; margin-right: 10px; margin-bottom: 10px; font-weight: bold; font-family: sans-serif; font-size: 14px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">Download File ${i + 1}</a>`
       ).join(' ')
       : '<span style="color: #64748B; font-style: italic;">No files attached</span>';
 
@@ -90,11 +102,11 @@ export async function sendQuoteRequestNotification(quoteData: {
                             <tr>
                               <td width="50%" style="padding-right: 15px;" valign="top">
                                 <p style="margin: 0; color: #94A3B8; font-size: 11px; margin-bottom: 4px;">NAME</p>
-                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${quoteData.firstName} ${quoteData.lastName}</p>
+                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${safe.firstName} ${safe.lastName}</p>
                               </td>
                               <td width="50%" style="padding-left: 15px;" valign="top">
                                 <p style="margin: 0; color: #94A3B8; font-size: 11px; margin-bottom: 4px;">EMAIL ADDRESS</p>
-                                <p style="margin: 0; color: #0B9F47; font-size: 16px; font-weight: 600;"><a href="mailto:${quoteData.email}" style="color: #0B9F47; text-decoration: none;">${quoteData.email}</a></p>
+                                <p style="margin: 0; color: #0B9F47; font-size: 16px; font-weight: 600;"><a href="mailto:${safe.email}" style="color: #0B9F47; text-decoration: none;">${safe.email}</a></p>
                               </td>
                             </tr>
                           </table>
@@ -105,7 +117,7 @@ export async function sendQuoteRequestNotification(quoteData: {
                         <td style="padding-top: 30px; padding-bottom: 30px; border-bottom: 1px solid #F1F5F9;">
                           <p style="margin: 0 0 12px 0; color: #64748B; font-size: 12px; text-transform: uppercase; font-weight: 700; letter-spacing: 1px;">Project Details & Notes</p>
                           <div style="background-color: #F8FAFC; border-radius: 12px; padding: 24px; border-left: 4px solid #0B9F47;">
-                            <p style="margin: 0; color: #334155; font-size: 15px; line-height: 1.6; white-space: pre-wrap;">${quoteData.projectDetails}</p>
+                            <p style="margin: 0; color: #334155; font-size: 15px; line-height: 1.6; white-space: pre-wrap;">${safe.projectDetails}</p>
                           </div>
                         </td>
                       </tr>
@@ -125,11 +137,11 @@ export async function sendQuoteRequestNotification(quoteData: {
                             <tr>
                               <td width="50%" style="padding-right: 15px;" valign="top">
                                 <p style="margin: 0; color: #94A3B8; font-size: 11px; margin-bottom: 4px;">NUMBER OF FILES</p>
-                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${quoteData.numberOfFiles}</p>
+                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${safe.numberOfFiles}</p>
                               </td>
                               <td width="50%" style="padding-left: 15px;" valign="top">
                                 <p style="margin: 0; color: #94A3B8; font-size: 11px; margin-bottom: 4px;">URGENCY</p>
-                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${quoteData.turnaroundTime} Hours</p>
+                                <p style="margin: 0; color: #1E293B; font-size: 16px; font-weight: 600;">${safe.turnaroundTime} Hours</p>
                               </td>
                             </tr>
                           </table>
@@ -179,7 +191,7 @@ export async function sendQuoteRequestNotification(quoteData: {
                 <!-- Content -->
                 <tr>
                   <td style="padding: 40px;">
-                    <h2 style="color: #06183C; margin: 0 0 24px 0; font-size: 26px; font-weight: 700;">Hi ${quoteData.firstName},</h2>
+                    <h2 style="color: #06183C; margin: 0 0 24px 0; font-size: 26px; font-weight: 700;">Hi ${safe.firstName},</h2>
                     <p style="margin: 0 0 20px 0; color: #475569; font-size: 16px; line-height: 1.6;">Thank you for submitting your Request for Quote at <strong style="color: #0B9F47;">VectorWiz</strong>!</p>
                     <p style="margin: 0 0 20px 0; color: #475569; font-size: 16px; line-height: 1.6;">We've received your details and files, and our design team has started reviewing them.</p>
                     <p style="margin: 0 0 30px 0; color: #475569; font-size: 16px; line-height: 1.6;">You can expect your personalized quote within <strong>6–12 hours</strong> (often much sooner).</p>

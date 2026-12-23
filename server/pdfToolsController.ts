@@ -2,22 +2,29 @@ import { Request, Response } from "express";
 import multer from "multer";
 import fs from "fs";
 import path from "path";
+import os from "os";
 import axios from "axios";
 import CloudConvert from "cloudconvert";
 import { PDFDocument, PDFName, PDFDict, PDFStream, PDFArray } from "pdf-lib";
 import libre from "libreoffice-convert";
 import { promisify } from "util";
+import { contentDisposition } from "./security";
 
 const convertAsync = promisify(libre.convert);
 
-// Ensure uploads directory exists
+// Ensure uploads directory exists (still used for quote attachments under uploads/quote-requests)
 const uploadDir = path.join(process.cwd(), "uploads");
 if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+// Temporary conversion inputs go to the OS temp dir, NOT the publicly served /uploads folder,
+// so other users' in-flight documents can never be fetched over HTTP.
+const conversionTmpDir = path.join(os.tmpdir(), "vectorwiz-conversions");
+fs.mkdirSync(conversionTmpDir, { recursive: true });
+
 export const upload = multer({ 
-    dest: "uploads/",
+    dest: conversionTmpDir,
     limits: { fileSize: 50 * 1024 * 1024 } // 50MB max
 });
 
@@ -82,7 +89,7 @@ export class PdfToolsController {
             const downloadResponse = await axios.get(fileUrl, { responseType: 'stream' });
 
             res.setHeader("Content-Type", mimeTypes[outputFormat] || "application/octet-stream");
-            res.setHeader("Content-Disposition", `attachment; filename=${convertedFileName}`);
+            res.setHeader("Content-Disposition", contentDisposition(convertedFileName));
 
             return downloadResponse.data.pipe(res);
         } catch (ccError: any) {
@@ -94,7 +101,7 @@ export class PdfToolsController {
                 const resultBuffer = await convertAsync(fileBuffer, `.${outputFormat}`, undefined);
                 
                 res.setHeader("Content-Type", mimeTypes[outputFormat] || "application/octet-stream");
-                res.setHeader("Content-Disposition", `attachment; filename=${convertedFileName}`);
+                res.setHeader("Content-Disposition", contentDisposition(convertedFileName));
                 return res.send(resultBuffer);
             } catch (fallbackError: any) {
                 console.error("Local fallback also failed:", fallbackError);
@@ -311,7 +318,7 @@ export class PdfToolsController {
             res.setHeader("Content-Type", "application/pdf");
             res.setHeader(
                 "Content-Disposition",
-                `attachment; filename=cleaned_${req.file.originalname || 'document.pdf'}`
+                contentDisposition(`cleaned_${req.file.originalname || 'document.pdf'}`)
             );
 
             res.send(Buffer.from(pdfBytes));

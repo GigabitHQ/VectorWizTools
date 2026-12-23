@@ -6,6 +6,12 @@ import { comparePassword, generateToken, hashPassword } from "../authUtils";
 import { protect } from "../authMiddleware";
 import rateLimit from "express-rate-limit";
 
+const ALLOWED_ROLES = ["admin", "seo", "writer"];
+const isValidRole = (role: unknown) => typeof role === "string" && ALLOWED_ROLES.includes(role);
+const isStrongPassword = (password: string) =>
+  password.length >= 10 && /\d/.test(password) && /[!@#$%^&*(),.?":{}|<>]/.test(password);
+const PASSWORD_RULE_MESSAGE = "Password must be at least 10 characters long and contain at least 1 number and 1 special character.";
+
 const loginLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, 
   max: 15,
@@ -31,10 +37,12 @@ export function registerAuthRoutes(app: Express) {
       const isProduction = process.env.NODE_ENV === "production";
       res.cookie("token", token, {
         httpOnly: true,
-        secure: isProduction, 
-        sameSite: isProduction ? "none" : "lax", 
+        secure: isProduction,
+        // "lax" (not "none") so the cookie is not sent on cross-site POSTs (CSRF).
+        // The admin UI authenticates with the Bearer token, so this does not affect it.
+        sameSite: "lax",
         path: "/",
-        maxAge: 30 * 24 * 60 * 60 * 1000, 
+        maxAge: 24 * 60 * 60 * 1000, // match the 24h JWT lifetime
       });
 
       res.json({
@@ -94,8 +102,8 @@ export function registerAuthRoutes(app: Express) {
         if (!isMatch) {
           return res.status(400).json({ message: "Incorrect current password." });
         }
-        if (password.length < 10 || !/\d/.test(password) || !/[!@#$%^&*(),.?":{}|<>]/.test(password)) {
-          return res.status(400).json({ message: "Password must be at least 10 characters long and contain at least 1 number and 1 special character." });
+        if (typeof password !== "string" || !isStrongPassword(password)) {
+          return res.status(400).json({ message: PASSWORD_RULE_MESSAGE });
         }
         updateData.password = await hashPassword(password);
       }
@@ -111,12 +119,12 @@ export function registerAuthRoutes(app: Express) {
       });
     } catch (error: any) {
       console.error("User update error:", error);
-      res.status(500).json({ message: error.message || "Failed to update profile" });
+      res.status(500).json({ message: "Failed to update profile" });
     }
   });
 
   app.post("/api/auth/logout", (_req, res) => {
-    res.clearCookie("token");
+    res.clearCookie("token", { path: "/" });
     res.json({ message: "Logged out successfully" });
   });
 
@@ -140,8 +148,14 @@ export function registerAuthRoutes(app: Express) {
       }
       const { username, password, email, name, role } = req.body;
 
-      if (!username || !password) {
+      if (!username || !password || typeof username !== "string" || typeof password !== "string") {
         return res.status(400).json({ message: "Username and password are required" });
+      }
+      if (!isStrongPassword(password)) {
+        return res.status(400).json({ message: PASSWORD_RULE_MESSAGE });
+      }
+      if (role !== undefined && role !== "" && !isValidRole(role)) {
+        return res.status(400).json({ message: `Role must be one of: ${ALLOWED_ROLES.join(", ")}` });
       }
 
       const existingUser = await storage.getUserByUsername(username);
@@ -161,7 +175,8 @@ export function registerAuthRoutes(app: Express) {
 
       res.status(201).json({ id: newUser.id, username: newUser.username, name: newUser.name, email: newUser.email, role: newUser.role });
     } catch (error: any) {
-      res.status(500).json({ message: error.message || "Failed to create user" });
+      console.error("Create user error:", error);
+      res.status(500).json({ message: "Failed to create user" });
     }
   });
 
@@ -176,16 +191,25 @@ export function registerAuthRoutes(app: Express) {
       if (username) updateData.username = username;
       if (email !== undefined) updateData.email = email;
       if (name !== undefined) updateData.name = name;
-      if (role) updateData.role = role;
+      if (role) {
+        if (!isValidRole(role)) {
+          return res.status(400).json({ message: `Role must be one of: ${ALLOWED_ROLES.join(", ")}` });
+        }
+        updateData.role = role;
+      }
 
       if (password) {
+        if (typeof password !== "string" || !isStrongPassword(password)) {
+          return res.status(400).json({ message: PASSWORD_RULE_MESSAGE });
+        }
         updateData.password = await hashPassword(password);
       }
 
       const updatedUser = await storage.updateUser(req.params.id, updateData);
       res.json({ id: updatedUser.id, username: updatedUser.username, name: updatedUser.name, email: updatedUser.email, role: updatedUser.role });
     } catch (error: any) {
-      res.status(500).json({ message: error.message || "Failed to update user" });
+      console.error("Update user error:", error);
+      res.status(500).json({ message: "Failed to update user" });
     }
   });
 
@@ -200,7 +224,8 @@ export function registerAuthRoutes(app: Express) {
       await storage.deleteUser(req.params.id);
       res.status(204).send();
     } catch (error: any) {
-      res.status(500).json({ message: error.message || "Failed to delete user" });
+      console.error("Delete user error:", error);
+      res.status(500).json({ message: "Failed to delete user" });
     }
   });
 }
