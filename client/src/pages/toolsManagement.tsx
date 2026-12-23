@@ -12,6 +12,7 @@ import { queryClient } from "@/lib/queryClient";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { CustomRichTextEditor } from "@/components/ui/RichTextEditor";
+import DOMPurify from "dompurify";
 
 type ToolWithCms = any; // We'll use any for now or define the full type based on Tool + CMS
 
@@ -491,7 +492,7 @@ export default function ToolsManagement() {
                                                 <Text size="sm" fw={600}>{faq.question}</Text>
                                                 <div
                                                     className="text-xs text-gray-400 mt-1 line-clamp-2 prose prose-sm max-w-none"
-                                                    dangerouslySetInnerHTML={{ __html: faq.answer }}
+                                                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(faq.answer || "") }}
                                                 />
                                             </div>
                                             <ActionIcon color="red" variant="light" size="sm" onClick={() => deleteFaqMutation.mutate(faq.id)}>

@@ -228,18 +228,24 @@ async function seed() {
     console.log("🌱 Starting database seeding...");
     try {
         // --- Users ---
+        // Passwords come from env vars; no default credentials are ever created.
+        // A user whose password variable is unset is skipped.
         const userRoles = [
-            { username: "admin", password: "admin123", role: "admin", name: "System Admin", email: "admin@vectorwiz.com" },
-            { username: "seo_expert", password: "seo123", role: "seo", name: "SEO Strategist", email: "seo@vectorwiz.com" },
-            { username: "content_writer", password: "writer123", role: "writer", name: "Content Writer", email: "writer@vectorwiz.com" },
+            { username: "admin", password: process.env.SEED_ADMIN_PASSWORD, role: "admin", name: "System Admin", email: "admin@vectorwiz.com" },
+            { username: "seo_expert", password: process.env.SEED_SEO_PASSWORD, role: "seo", name: "SEO Strategist", email: "seo@vectorwiz.com" },
+            { username: "content_writer", password: process.env.SEED_WRITER_PASSWORD, role: "writer", name: "Content Writer", email: "writer@vectorwiz.com" },
         ];
 
         for (const user of userRoles) {
+            if (!user.password) {
+                console.log(`⏭️  Skipping user ${user.username}: set SEED_${user.role.toUpperCase()}_PASSWORD to create it.`);
+                continue;
+            }
             const existingByName = await storage.getUserByUsername(user.username);
             const existingByEmail = await storage.getUserByEmail(user.email);
 
             if (!existingByName && !existingByEmail) {
-                const hashedPassword = await hashPassword(user.password);
+                const hashedPassword = await hashPassword(user.password as string);
                 await storage.createUser({
                     username: user.username,
                     password: hashedPassword,

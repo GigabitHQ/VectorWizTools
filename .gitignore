@@ -5,4 +5,9 @@ server/public
 vite.config.ts.*
 *.tar.gz
 .env
+.env.*
+!.env.example
 uploads/
+*.log
+coverage/
+.local/

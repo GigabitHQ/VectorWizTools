@@ -15,6 +15,8 @@ const envSchema = z.object({
     HOST: z.string().optional(),
     BASE_PATH: z.string().optional(),
     PROXY_STRIPS_PREFIX: z.string().optional(),
+    TRUST_PROXY: z.string().optional(),
+    CORS_ORIGINS: z.string().optional(),
 });
 
 const envResult = envSchema.safeParse(process.env);
@@ -35,6 +37,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
+import { parseCorsOrigins, parseTrustProxy } from "./security";
 
 // Support subpath deployment (e.g., BASE_PATH=/tools for abc.com/tools)
 const BASE_PATH = (process.env.BASE_PATH || "").replace(/\/$/, "");
@@ -44,16 +47,46 @@ const PROXY_STRIPS_PREFIX = process.env.PROXY_STRIPS_PREFIX === "true" || BASE_P
 
 import path from "path";
 const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+app.disable("x-powered-by");
+
+// Trust proxy for subpath deployment behind Nginx/Apache/Traefik.
+// Default (unset) keeps the historical `true`; set TRUST_PROXY=1 (number of proxy hops) in
+// production so clients cannot spoof X-Forwarded-For to bypass rate limits.
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+
+// Baseline security headers. X-Frame-Options is intentionally NOT set globally because
+// /embed/quote-form is designed to be embedded in an iframe on other sites.
+app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    next();
+});
+
+// CORS: unset CORS_ORIGINS keeps the historical allow-all behaviour (no credentials).
+const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGINS);
+app.use(cors(corsOrigins ? { origin: corsOrigins } : undefined));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 app.use(cookieParser());
 
-// Serve uploads directory statically
-app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
-
-// Trust proxy for subpath deployment behind Nginx/Apache
-app.set('trust proxy', true);
+// Serve uploads directory statically. Uploaded files are user content, so they are served with
+// a sandboxing CSP and nosniff; anything that is not a plain image is forced to download.
+const INLINE_UPLOAD_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".pdf"]);
+app.use("/uploads", express.static(path.join(process.cwd(), "uploads"), {
+    dotfiles: "deny",
+    index: false,
+    setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        // PDFs are excluded from the sandbox CSP because it blocks the browser's built-in PDF viewer.
+        if (ext !== ".pdf") {
+            res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+        }
+        if (!INLINE_UPLOAD_EXTENSIONS.has(ext)) {
+            res.setHeader("Content-Disposition", "attachment");
+        }
+    },
+}));
 
 // Only strip BASE_PATH if proxy doesn't already do it
 if (BASE_PATH && !PROXY_STRIPS_PREFIX) {
@@ -93,7 +126,8 @@ app.use((req, res, next) => {
         const duration = Date.now() - start;
         if (path.startsWith("/api")) {
             let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
-            if (capturedJsonResponse) {
+            // Never log auth response bodies: they contain the JWT and user details.
+            if (capturedJsonResponse && !path.startsWith("/api/auth")) {
                 logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
             }
 
@@ -119,7 +153,8 @@ app.use((req, res, next) => {
         console.error(`[Error Handler] ${status}: ${message}`, err);
 
         if (!res.headersSent) {
-            res.status(status).json({ message });
+            // Don't leak internal error details (DB errors, stack info) to clients on 5xx.
+            res.status(status).json({ message: status >= 500 ? "Internal Server Error" : message });
         }
     });
 
@@ -137,8 +172,10 @@ app.use((req, res, next) => {
     // this serves both the API and the client.
     // It is the only port that is not firewalled.
     const port = parseInt(process.env.PORT || '5000', 10);
-    // Use 127.0.0.1 (IPv4) instead of 0.0.0.0 or localhost to avoid IPv6 resolution issues on macOS
-    const host = process.env.HOST || '127.0.0.1';
+    // Development defaults to 127.0.0.1 (avoids IPv6 resolution issues on macOS).
+    // Production defaults to 0.0.0.0 so the app is reachable inside a container (Docker/Dokploy);
+    // binding to 127.0.0.1 in a container makes the proxy and health checks fail.
+    const host = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
     server.listen(port, host, () => {
         log(`serving on url http://${host}:${port}${BASE_PATH || ""}`);
     });

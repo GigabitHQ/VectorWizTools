@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Tool as DbTool, SeoSettings } from "@shared/schema";
 import { Loader } from "@mantine/core";
 import { setPageMetadata } from "@/lib/seoHelpers";
+import DOMPurify from "dompurify";
 
 interface Tool {
   name: string;
@@ -259,7 +260,7 @@ export default function ToolsLandingPage() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div 
               className="prose prose-lg max-w-none text-gray-600"
-              dangerouslySetInnerHTML={{ __html: seoSettings.landingIntroContent }}
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(seoSettings.landingIntroContent || "") }}
             />
           </div>
         </section>
@@ -442,7 +443,7 @@ export default function ToolsLandingPage() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div 
               className="prose prose-lg max-w-none text-gray-600"
-              dangerouslySetInnerHTML={{ __html: seoSettings.landingBottomContent }}
+              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(seoSettings.landingBottomContent || "") }}
             />
           </div>
         </section>

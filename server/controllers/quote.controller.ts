@@ -6,9 +6,28 @@ import { protect } from "../authMiddleware";
 import { upload_quote } from "./upload.controller";
 import { sendQuoteRequestNotification } from "../emailService";
 import { Server as SocketIOServer } from "socket.io";
+import rateLimit from "express-rate-limit";
+
+// Public form: limit submissions per IP to curb spam and abuse of the confirmation email.
+const quoteLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  message: { error: "Too many quote requests. Please try again later." }
+});
+
+// Fields an admin may change on an existing quote request.
+const updateQuoteRequestSchema = z.object({
+  status: z.string().min(1).max(50).optional(),
+  firstName: z.string().min(1).max(200).optional(),
+  lastName: z.string().min(1).max(200).optional(),
+  email: z.string().email().optional(),
+  projectDetails: z.string().max(20000).optional(),
+  numberOfFiles: z.string().max(50).optional().nullable(),
+  turnaroundTime: z.string().max(50).optional().nullable(),
+}).strict();
 
 export function registerQuoteRoutes(app: Express, io: SocketIOServer) {
-  app.post("/api/quote-requests", upload_quote.array("files"), async (req, res) => {
+  app.post("/api/quote-requests", quoteLimiter, upload_quote.array("files", 10), async (req, res) => {
     try {
       const body = req.body;
       const data = insertQuoteRequestSchema.parse({ ...body });
@@ -58,8 +77,11 @@ export function registerQuoteRoutes(app: Express, io: SocketIOServer) {
   app.patch("/api/quote-requests/:id", protect, async (req, res) => {
     try {
       const id = req.params.id;
-      const data = req.body;
-      const result = await storage.updateQuoteRequest(id, data);
+      const parsed = updateQuoteRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid quote request update", details: parsed.error.errors });
+      }
+      const result = await storage.updateQuoteRequest(id, parsed.data as any);
       
       // Emit update event to all admins
       io.to("admins").emit("update_quote_request", result);
@@ -67,7 +89,7 @@ export function registerQuoteRoutes(app: Express, io: SocketIOServer) {
       res.json(result);
     } catch (error: any) {
       console.error("Failed to update quote request:", error);
-      res.status(500).json({ error: error.message || "Failed to update quote request" });
+      res.status(500).json({ error: "Failed to update quote request" });
     }
   });
 
@@ -82,7 +104,7 @@ export function registerQuoteRoutes(app: Express, io: SocketIOServer) {
       res.status(204).send();
     } catch (error: any) {
       console.error("Failed to delete quote request:", error);
-      res.status(500).json({ error: error.message || "Failed to delete quote request" });
+      res.status(500).json({ error: "Failed to delete quote request" });
     }
   });
 }

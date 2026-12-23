@@ -1,8 +1,10 @@
 import { Request, Response } from "express";
-import { exec } from "child_process";
+import { execFile } from "child_process";
 import { promisify } from "util";
+import { parseInstagramMediaUrl } from "../security";
 
-const execAsync = promisify(exec);
+// execFile (no shell) so user-influenced values can never be interpreted as shell syntax.
+const execFileAsync = promisify(execFile);
 
 const USER_AGENT = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 
@@ -183,9 +185,14 @@ export async function getInstagramImages(req: Request, res: Response) {
     for (const t of targets) {
         try {
             console.log(`[Instagram] Trying fallback ${t.name}...`);
-            const hString = t.headers ? Object.entries(t.headers).map(([k,v]) => `-H "${k}: ${v}"`).join(" ") : "";
-            const cmd = `curl -k -L -m 15 -A "${USER_AGENT}" ${hString} "${t.url}"`;
-            const { stdout } = await execAsync(cmd);
+            const headerArgs: string[] = t.headers
+                ? Object.entries(t.headers as Record<string, string>).flatMap(([k, v]) => ["-H", `${k}: ${v}`])
+                : [];
+            const { stdout } = await execFileAsync(
+                "curl",
+                ["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "-m", "15", "-A", USER_AGENT, ...headerArgs, t.url],
+                { maxBuffer: 20 * 1024 * 1024 }
+            );
             const content = stdout.toString();
             
             let found: string[] = [];
@@ -232,9 +239,11 @@ export async function getInstagramImages(req: Request, res: Response) {
     }
 
     if (!imageUrls.length) {
+        console.warn("[Instagram] All sources failed:", errors);
         return res.status(404).json({
             error: "Private Post or Temporary Block. We tried multiple sources but couldn't find media. Please try again after 1 minute.",
-            debug: errors
+            // Internal error details are only exposed outside production
+            ...(process.env.NODE_ENV === "production" ? {} : { debug: errors })
         });
     }
 
@@ -248,10 +257,18 @@ export async function getInstagramImages(req: Request, res: Response) {
 export async function proxyInstagramImage(req: Request, res: Response) {
     const { url } = req.query;
     if (!url || typeof url !== "string") return res.status(400).send("URL required");
+    // Only Instagram/Facebook CDN URLs may be proxied (prevents SSRF and command injection).
+    const target = parseInstagramMediaUrl(url);
+    if (!target) return res.status(400).send("Only Instagram media URLs can be proxied");
     try {
-        // Use a 10s timeout for image proxying
-        const { stdout } = await execAsync(`curl -k -L -m 10 -A "${USER_AGENT}" "${url}"`, { encoding: 'buffer' as any });
+        // Use a 10s timeout for image proxying. execFile passes the URL as a single argv entry.
+        const { stdout } = await execFileAsync(
+            "curl",
+            ["-sS", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", String(50 * 1024 * 1024), "-m", "10", "-A", USER_AGENT, target.toString()],
+            { encoding: "buffer", maxBuffer: 50 * 1024 * 1024 }
+        );
         res.setHeader("Content-Type", "image/jpeg");
+        res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "public, max-age=86400");
         return res.send(stdout);
     } catch {
